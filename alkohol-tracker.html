@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Alkohol Tracker" />
+  <meta name="theme-color" content="#0a0a0f" />
+  <title>Alkohol Tracker</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body { background: #0a0a0f; min-height: 100vh; }
+    body { overscroll-behavior: none; font-family: 'Georgia','Times New Roman',serif; color: #e8e6e1; }
+    button { font-family: inherit; transition: transform 0.1s, opacity 0.1s; }
+    button:active { opacity: 0.7; transform: scale(0.97); }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script>
+const {useState,useEffect,useCallback,createElement:h} = React;
+
+const DRINKS=[
+  {id:"beer500",  label:"Bier 0,5l",  emoji:"🍺",units:2.0,ml:500},
+  {id:"beer330",  label:"Bier 0,33l", emoji:"🍻",units:1.3,ml:330},
+  {id:"wine",     label:"Wein",        emoji:"🍷",units:1.5,ml:200},
+  {id:"shot",     label:"Shot",        emoji:"🥃",units:1.0,ml:40},
+  {id:"cocktail", label:"Cocktail",    emoji:"🍹",units:2.0,ml:300},
+  {id:"prosecco", label:"Sekt",        emoji:"🥂",units:1.0,ml:150},
+  {id:"longdrink",label:"Longdrink",   emoji:"🧃",units:1.5,ml:350},
+];
+
+const KEY="alkohol_tracker_v1";
+const load=()=>{try{const r=localStorage.getItem(KEY);return r?JSON.parse(r):{entries:[]}}catch{return{entries:[]}}};
+const save=d=>localStorage.setItem(KEY,JSON.stringify(d));
+const todayKey=()=>new Date().toISOString().slice(0,10);
+const fmtDate=s=>{const d=new Date(s+"T12:00:00");return d.toLocaleDateString("de-DE",{weekday:"short",day:"numeric",month:"short"})};
+const getWeekDays=()=>{const a=[];for(let i=6;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);a.push(d.toISOString().slice(0,10))}return a};
+const calcUnits=(entries,date)=>entries.filter(e=>e.date===date).reduce((s,e)=>s+e.units,0);
+const unitColor=u=>u===0?"#4ade80":u<=3?"#facc15":u<=7?"#fb923c":"#f87171";
+const wkColor=u=>u===0?"#334155":u<=10?"#facc15":u<=20?"#fb923c":"#f87171";
+
+function isoWeek(s){
+  const d=new Date(s+"T12:00:00");
+  const dow=(d.getDay()+6)%7;
+  const thu=new Date(d);thu.setDate(d.getDate()-dow+3);
+  const ft=new Date(thu.getFullYear(),0,4);
+  const fm=new Date(ft);fm.setDate(ft.getDate()-((ft.getDay()+6)%7));
+  return{week:Math.round((thu-fm)/(7*864e5))+1,year:thu.getFullYear()};
+}
+
+function App(){
+  const [data,setData]=useState(load);
+  const [view,setView]=useState("today");
+  const [confirm,setConfirm]=useState(null);
+  const [flash,setFlash]=useState(null);
+  const [year,setYear]=useState(new Date().getFullYear());
+  const [tip,setTip]=useState(null);
+
+  useEffect(()=>save(data),[data]);
+
+  const addDrink=useCallback(drink=>{
+    const e={id:Math.random().toString(36).slice(2),date:todayKey(),
+      time:new Date().toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}),
+      drinkId:drink.id,label:drink.label,emoji:drink.emoji,units:drink.units,ml:drink.ml};
+    setData(p=>({entries:[e,...p.entries]}));
+    setFlash(drink.id);setTimeout(()=>setFlash(null),500);
+  },[]);
+
+  const removeEntry=useCallback(id=>{
+    setData(p=>({entries:p.entries.filter(e=>e.id!==id)}));
+    setConfirm(null);
+  },[]);
+
+  const today=todayKey();
+  const todayE=data.entries.filter(e=>e.date===today);
+  const todayU=todayE.reduce((s,e)=>s+e.units,0);
+  const wdays=getWeekDays();
+  const weekU=wdays.reduce((s,d)=>s+calcUnits(data.entries,d),0);
+  const maxWD=Math.max(...wdays.map(d=>calcUnits(data.entries,d)),1);
+
+  const allYears=[...new Set([new Date().getFullYear(),...data.entries.map(e=>+e.date.slice(0,4))])].sort((a,b)=>b-a);
+  const wkMap={};
+  data.entries.forEach(e=>{const{week:w,year:y}=isoWeek(e.date);const k=`${y}-${w}`;wkMap[k]=(wkMap[k]||0)+e.units});
+  const{week:cwk,year:cwy}=isoWeek(today);
+
+  const yrWks=Array.from({length:52},(_,i)=>{
+    const w=i+1,units=wkMap[`${year}-${w}`]||0;
+    const ad=new Date(year,0,1+(w-1)*7);
+    return{week:w,units,dayLabel:ad.toLocaleDateString("de-DE",{day:"numeric",month:"short"})};
+  });
+  const maxYU=Math.max(...yrWks.map(w=>w.units),1);
+
+  const mMarks=[];let lm=-1;
+  yrWks.forEach((w,i)=>{
+    const ad=new Date(year,0,1+(w.week-1)*7),m=ad.getMonth();
+    if(m!==lm){mMarks.push({lbl:ad.toLocaleDateString("de-DE",{month:"short"}),idx:i});lm=m;}
+  });
+
+  const face=todayU===0?"✨":todayU<=3?"😊":todayU<=7?"😅":"⚠️";
+
+  return h("div",{style:{minHeight:"100vh",background:"#0a0a0f",color:"#e8e6e1",fontFamily:"'Georgia','Times New Roman',serif",maxWidth:520,margin:"0 auto",paddingBottom:80}},
+
+    // HEADER
+    h("div",{style:{background:"linear-gradient(160deg,#1a1025 0%,#0d1a2a 100%)",padding:"32px 24px 24px",borderBottom:"1px solid #ffffff10",position:"sticky",top:0,zIndex:10}},
+      h("div",{style:{display:"flex",alignItems:"flex-end",justifyContent:"space-between"}},
+        h("div",null,
+          h("div",{style:{fontSize:11,letterSpacing:4,color:"#7c6f8a",textTransform:"uppercase",marginBottom:4}},"Alkohol Tagebuch"),
+          h("div",{style:{fontSize:36,fontWeight:400,lineHeight:1}},todayU.toFixed(1),
+            h("span",{style:{fontSize:14,color:"#7c6f8a",marginLeft:6}},"Units heute"))),
+        h("div",{style:{width:56,height:56,borderRadius:"50%",background:`conic-gradient(${unitColor(todayU)} ${Math.min(todayU/8*360,360)}deg,#1a1025 0deg)`,display:"flex",alignItems:"center",justifyContent:"center"}},
+          h("div",{style:{width:44,height:44,borderRadius:"50%",background:"#0d1a2a",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20}},face))),
+      h("div",{style:{display:"flex",gap:4,marginTop:16}},
+        wdays.map(d=>{
+          const u=calcUnits(data.entries,d),isT=d===today;
+          return h("div",{key:d,style:{flex:1,textAlign:"center"}},
+            h("div",{style:{height:28,background:"#ffffff08",borderRadius:3,position:"relative",overflow:"hidden"}},
+              h("div",{style:{position:"absolute",bottom:0,left:0,right:0,height:`${(u/maxWD)*100}%`,background:unitColor(u),opacity:isT?1:0.5,borderRadius:3}})),
+            h("div",{style:{fontSize:9,color:isT?"#e8e6e1":"#5a4f6a",marginTop:3}},
+              new Date(d+"T12:00:00").toLocaleDateString("de-DE",{weekday:"short"}).slice(0,2)));
+        }))),
+
+    // NAV
+    h("div",{style:{display:"flex",borderBottom:"1px solid #ffffff10"}},
+      [["today","Heute"],["history","Verlauf"],["stats","Statistik"]].map(([v,l])=>
+        h("button",{key:v,onClick:()=>setView(v),style:{flex:1,padding:"14px 0",background:"none",border:"none",color:view===v?"#c4a8d4":"#5a4f6a",fontSize:12,letterSpacing:2,textTransform:"uppercase",cursor:"pointer",borderBottom:view===v?"2px solid #c4a8d4":"2px solid transparent"}},l))),
+
+    // TODAY
+    view==="today"&&h("div",{style:{padding:"24px 16px"}},
+      h("div",{style:{fontSize:11,letterSpacing:3,color:"#7c6f8a",textTransform:"uppercase",marginBottom:16}},"Getränk hinzufügen"),
+      h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:32}},
+        DRINKS.map(d=>h("button",{key:d.id,onClick:()=>addDrink(d),style:{background:flash===d.id?"#2a1f35":"#13111a",border:`1px solid ${flash===d.id?"#c4a8d4":"#ffffff10"}`,borderRadius:12,padding:"14px 12px",cursor:"pointer",color:"#e8e6e1",display:"flex",alignItems:"center",gap:12,textAlign:"left",width:"100%"}},
+          h("span",{style:{fontSize:26}},d.emoji),
+          h("div",null,h("div",{style:{fontSize:13}},d.label),h("div",{style:{fontSize:11,color:"#7c6f8a",marginTop:2}},d.units.toFixed(1)+" Units"))))),
+      todayE.length>0
+        ?h("div",null,
+            h("div",{style:{fontSize:11,letterSpacing:3,color:"#7c6f8a",textTransform:"uppercase",marginBottom:12}},`Heute (${todayE.length})`),
+            h("div",{style:{display:"flex",flexDirection:"column",gap:8}},
+              todayE.map(e=>h("div",{key:e.id,style:{background:"#13111a",border:"1px solid #ffffff08",borderRadius:10,padding:"12px 16px",display:"flex",alignItems:"center",justifyContent:"space-between"}},
+                h("div",{style:{display:"flex",alignItems:"center",gap:12}},
+                  h("span",{style:{fontSize:22}},e.emoji),
+                  h("div",null,h("div",{style:{fontSize:14}},e.label),h("div",{style:{fontSize:11,color:"#7c6f8a"}},e.time+" · "+e.units.toFixed(1)+" Units"))),
+                h("button",{onClick:()=>setConfirm(e.id),style:{background:"none",border:"none",color:"#5a4f6a",cursor:"pointer",fontSize:22,padding:"4px 8px"}},"×")))),
+            h("div",{style:{marginTop:16,padding:"14px 16px",background:"#0f0d14",borderRadius:10,border:`1px solid ${unitColor(todayU)}30`,display:"flex",justifyContent:"space-between",alignItems:"center"}},
+              h("span",{style:{fontSize:12,color:"#7c6f8a"}},"Gesamt heute"),
+              h("span",{style:{fontSize:20,color:unitColor(todayU)}},todayU.toFixed(1)+" Units")))
+        :h("div",{style:{textAlign:"center",padding:"40px 0",color:"#3a3050"}},
+            h("div",{style:{fontSize:40}},"🌿"),
+            h("div",{style:{marginTop:12,fontSize:14}},"Noch nichts heute"))),
+
+    // HISTORY
+    view==="history"&&h("div",{style:{padding:"24px 16px"}},
+      h("div",{style:{fontSize:11,letterSpacing:3,color:"#7c6f8a",textTransform:"uppercase",marginBottom:16}},"Letzte 7 Tage"),
+      [...wdays].reverse().map(day=>{
+        const ents=data.entries.filter(e=>e.date===day);
+        const u=ents.reduce((s,e)=>s+e.units,0);
+        return h("div",{key:day,style:{marginBottom:16}},
+          h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}},
+            h("span",{style:{fontSize:13,color:day===today?"#c4a8d4":"#9a8faa"}},day===today?"Heute":fmtDate(day)),
+            h("span",{style:{fontSize:13,color:unitColor(u)}},u>0?u.toFixed(1)+" Units":"–")),
+          ents.length>0
+            ?h("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}},
+                ents.map(e=>h("div",{key:e.id,style:{background:"#13111a",border:"1px solid #ffffff08",borderRadius:8,padding:"6px 10px",display:"flex",alignItems:"center",gap:6,fontSize:12}},
+                  h("span",null,e.emoji),h("span",{style:{color:"#9a8faa"}},e.time))))
+            :h("div",{style:{height:2,background:"#ffffff06",borderRadius:2}}));
+      }),
+      data.entries.length>0&&h("button",{onClick:()=>{if(window.confirm("Alle Einträge wirklich löschen?"))setData({entries:[]})},style:{marginTop:24,width:"100%",padding:"12px",background:"none",border:"1px solid #3a2030",borderRadius:8,color:"#7c4a5a",fontSize:12,letterSpacing:2,textTransform:"uppercase",cursor:"pointer"}},"Alle Daten löschen")),
+
+    // STATS
+    view==="stats"&&(()=>{
+      const totalU=data.entries.reduce((s,e)=>s+e.units,0);
+      const dc={};data.entries.forEach(e=>{const k=e.drinkId||e.id;dc[k]=(dc[k]||0)+1});
+      const fe=Object.entries(dc).sort((a,b)=>b[1]-a[1])[0];
+      const fd=fe?DRINKS.find(d=>d.id===fe[0]):null;
+      const sober=wdays.filter(d=>calcUnits(data.entries,d)===0).length;
+      return h("div",{style:{padding:"24px 16px"}},
+        h("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:28}},
+          [{label:"Units diese Woche",value:weekU.toFixed(1),sub:"units"},
+           {label:"Units gesamt",value:totalU.toFixed(1),sub:"total"},
+           {label:"Nüchterne Tage",value:sober,sub:"/ 7 Tage"},
+           {label:"Lieblingsgetränk",value:fd?fd.emoji:"–",sub:fd?.label||"keine Daten"}
+          ].map(c=>h("div",{key:c.label,style:{background:"#13111a",border:"1px solid #ffffff08",borderRadius:12,padding:"16px"}},
+            h("div",{style:{fontSize:10,color:"#7c6f8a",letterSpacing:2,textTransform:"uppercase",marginBottom:8}},c.label),
+            h("div",{style:{fontSize:28,lineHeight:1}},c.value),
+            h("div",{style:{fontSize:11,color:"#5a4f6a",marginTop:4}},c.sub)))),
+
+        h("div",{style:{fontSize:11,letterSpacing:3,color:"#7c6f8a",textTransform:"uppercase",marginBottom:12,display:"flex",justifyContent:"space-between",alignItems:"center"}},
+          h("span",null,"Jahresverlauf"),
+          h("div",{style:{display:"flex",gap:5}},
+            allYears.map(y=>h("button",{key:y,onClick:()=>setYear(y),style:{background:y===year?"#2a1f35":"none",border:`1px solid ${y===year?"#c4a8d4":"#ffffff15"}`,borderRadius:6,padding:"3px 9px",color:y===year?"#c4a8d4":"#5a4f6a",fontSize:11,cursor:"pointer"}},y)))),
+
+        h("div",{style:{background:"#13111a",border:"1px solid #ffffff08",borderRadius:14,padding:"16px 12px 10px",position:"relative"}},
+          tip&&h("div",{style:{position:"absolute",left:`${Math.min(Math.max(((tip.week-1)/51)*100,2),60)}%`,top:6,background:"#2a1f35",border:"1px solid #c4a8d430",borderRadius:8,padding:"6px 10px",fontSize:11,color:"#e8e6e1",pointerEvents:"none",zIndex:5,whiteSpace:"nowrap"}},
+            h("div",{style:{color:"#c4a8d4",marginBottom:2}},"KW "+tip.week+" · "+tip.dayLabel),
+            h("div",{style:{color:wkColor(tip.units)}},tip.units.toFixed(1)+" Units")),
+          h("div",{style:{display:"flex",alignItems:"flex-end",gap:"1px",height:90},onMouseLeave:()=>setTip(null)},
+            yrWks.map(w=>{
+              const isCW=w.week===cwk&&year===cwy;
+              const bh=w.units>0?Math.max((w.units/maxYU)*72,4):0;
+              return h("div",{key:w.week,style:{flex:1,height:"100%",display:"flex",alignItems:"flex-end",cursor:"pointer"},onMouseEnter:()=>setTip(w),onTouchStart:()=>setTip(w)},
+                h("div",{style:{width:"100%",height:bh>0?bh:2,background:bh>0?wkColor(w.units):"#ffffff06",borderRadius:"2px 2px 0 0",outline:isCW?"1px solid #c4a8d4":"none",outlineOffset:1}}));
+            })),
+          h("div",{style:{position:"relative",height:16,marginTop:4,borderTop:"1px solid #ffffff08"}},
+            mMarks.map(m=>h("div",{key:m.lbl+m.idx,style:{position:"absolute",left:`${(m.idx/52)*100}%`,top:3,fontSize:9,color:"#4a4060"}},m.lbl)))),
+
+        h("div",{style:{display:"flex",gap:14,marginTop:10,flexWrap:"wrap"}},
+          [["≤10","#facc15"],["≤20","#fb923c"],[">20","#f87171"]].map(([l,c])=>
+            h("div",{key:l,style:{display:"flex",alignItems:"center",gap:5,fontSize:11,color:"#7c6f8a"}},
+              h("div",{style:{width:10,height:10,borderRadius:2,background:c}}),l+" Units/Wo"))),
+
+        h("div",{style:{marginTop:16,padding:"14px 16px",background:"#0f0d14",borderRadius:10,border:"1px solid #ffffff08",fontSize:12,color:"#7c6f8a",lineHeight:1.8}},
+          "💡 ",h("strong",{style:{color:"#9a8faa"}},"Richtwerte:")," WHO empfiehlt max. 14 Units/Woche für Frauen, 21 für Männer. 1 Unit ≈ 10ml reiner Alkohol."));
+    })(),
+
+    // MODAL
+    confirm&&h("div",{style:{position:"fixed",inset:0,background:"#000000aa",display:"flex",alignItems:"flex-end",justifyContent:"center",zIndex:100,padding:"0 16px 40px"},onClick:()=>setConfirm(null)},
+      h("div",{style:{background:"#1a1525",border:"1px solid #ffffff15",borderRadius:16,padding:"24px",width:"100%",maxWidth:440},onClick:e=>e.stopPropagation()},
+        h("div",{style:{fontSize:16,marginBottom:8}},"Eintrag löschen?"),
+        h("div",{style:{fontSize:13,color:"#7c6f8a",marginBottom:20}},"Dieser Eintrag wird dauerhaft entfernt."),
+        h("div",{style:{display:"flex",gap:10}},
+          h("button",{onClick:()=>setConfirm(null),style:{flex:1,padding:"13px",background:"none",border:"1px solid #ffffff15",borderRadius:8,color:"#9a8faa",cursor:"pointer",fontSize:14}},"Abbrechen"),
+          h("button",{onClick:()=>removeEntry(confirm),style:{flex:1,padding:"13px",background:"#2a1020",border:"1px solid #5a2030",borderRadius:8,color:"#f87171",cursor:"pointer",fontSize:14}},"Löschen"))))
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+</script>
+</body>
+</html>
